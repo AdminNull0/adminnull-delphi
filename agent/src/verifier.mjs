@@ -49,6 +49,9 @@ export async function synthesizeEvidencePacket({
     "1. NEVER invent URLs, numbers, or dates. sourceUrl MUST be copied character-for-character from fetchedSources.",
     "2. If fetchedSources only contain generic index boilerplate, OR only discuss events from a past timeframe with zero direct predictive bearing on the market's exact resolution window, set shouldSubmit=false. Prefer current official standings, active forecasts, schedules, or forward-looking primary data.",
     "3. Keep 'fact' factual, concise (60-260 chars), directly tying the evidence to YES or NO probability movement.",
+    "3b. The fact MUST quote an explicit number, ranking, date, or status that literally appears in the cited excerpt. NEVER infer from absence (e.g. 'X is not listed') and never speculate.",
+    "3c. Prefer facts that a typical forum participant would NOT already know: precise values, timestamps, thresholds vs. current level, or scheduled-release details. Skip obvious headline facts.",
+    "3d. The fact's own date must be today or later than the newest existing note; do not restate older data.",
     '4. Reply ONLY valid raw JSON with keys: {"shouldSubmit": boolean, "date": "YYYY-MM-DD", "fact": string, "sourceUrl": string, "directionalImpact": "YES"|"NO"|"NEUTRAL", "noveltyScore": number (0..1), "rationale": string}.',
   ].join("\n");
 

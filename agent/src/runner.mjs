@@ -112,10 +112,14 @@ async function runSingleCycle(cfg, { dryRun }) {
   const { totalCount, eligible } = await fetchEligibleMarkets(cfg.competitionSiteUrl);
   await store.upsertMarketsCache(eligible).catch(() => {});
   const priorCounts = new Map();
+  const wastedVerdicts = new Map();
   for (const r of priorDbRows) {
     if (r.status === "dry_run") continue;
     const key = String(r.market_address || "").toLowerCase();
     priorCounts.set(key, (priorCounts.get(key) || 0) + 1);
+    if (r.verdict === "duplicate" || r.verdict === "irrelevant") {
+      wastedVerdicts.set(key, (wastedVerdicts.get(key) || 0) + 1);
+    }
   }
   const hasHighSignalApi = (m) => {
     const joined = `${m.question || ""} ${(m.dataSources || []).join(" ")}`.toLowerCase();
@@ -123,7 +127,11 @@ async function runSingleCycle(cfg, { dryRun }) {
       joined
     );
   };
-  const openPool = eligible.filter((m) => (priorCounts.get(m.address.toLowerCase()) || 0) < 3);
+  const openPool = eligible.filter(
+    (m) =>
+      (priorCounts.get(m.address.toLowerCase()) || 0) < 3 &&
+      (wastedVerdicts.get(m.address.toLowerCase()) || 0) < 1
+  );
   openPool.sort((a, b) => {
     const ca = priorCounts.get(a.address.toLowerCase()) || 0;
     const cb = priorCounts.get(b.address.toLowerCase()) || 0;
@@ -370,6 +378,16 @@ async function runSingleCycle(cfg, { dryRun }) {
     });
     await store.insertSubmissions(submittedRows);
     await store.insertTelemetry(telemetry);
+
+    // End-of-cycle verdict sync: judge usually finishes within seconds, so give it a
+    // short grace window and then pull final verdicts for everything still pending.
+    if (!dryRun && delphi && termsReady && submittedCount > 0) {
+      await new Promise((r) => setTimeout(r, 20_000));
+    }
+    if (!dryRun && delphi && termsReady) {
+      const freshRows = await store.getPriorSubmissions().catch(() => []);
+      await syncPendingVerdicts(delphi, store, freshRows, cfg.agentId);
+    }
   }
 
   writeFeedbackReport(telemetry, { marketsScanned: totalCount, avgLatencyMs });

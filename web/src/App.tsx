@@ -66,9 +66,19 @@ export function App() {
     const avgLatency = runs.length
       ? Math.round(runs.reduce((a, b) => a + (b.avg_sdk_latency_ms || 0), 0) / runs.length)
       : 0;
+    const acceptedCount = judgedSubs.filter((s) => s.verdict === "accepted").length;
+    const duplicateCount = judgedSubs.filter((s) => s.verdict === "duplicate").length;
+    const irrelevantCount = judgedSubs.filter((s) => s.verdict === "irrelevant").length;
+    const pendingCount = liveSubs.filter((s) => s.status === "queued" || s.status === "judging").length;
+    const lastRun = (snap?.runs ?? [])[0]?.finished_at || (snap?.runs ?? [])[0]?.started_at || null;
     return {
       totalLive: liveSubs.length,
       judgedCount: judgedSubs.length,
+      acceptedCount,
+      duplicateCount,
+      irrelevantCount,
+      pendingCount,
+      lastRun,
       distinctActiveMarkets,
       distinctJudgedMarkets,
       earnedUsdce: formatBaseUsdce(totalBaseUnits),
@@ -235,6 +245,10 @@ export function App() {
               <div className="mt-0.5 font-mono text-[11px] text-[var(--an-text-muted)]">
                 {stats.distinctJudgedMarkets} / 3 markets settled
               </div>
+              <div className="mt-0.5 font-mono text-[11px] an-tabular text-[var(--an-text-muted)]">
+                {stats.acceptedCount} accepted · {stats.duplicateCount} duplicate · {stats.irrelevantCount} irrelevant
+                {stats.pendingCount > 0 ? ` · ${stats.pendingCount} pending` : ""}
+              </div>
             </div>
 
             <div className="an-subpanel p-3.5">
@@ -250,7 +264,9 @@ export function App() {
               <div className="an-tabular mt-1 text-2xl font-bold text-[var(--an-text-primary)]">
                 {stats.runsCount}
               </div>
-              <div className="mt-0.5 font-mono text-[11px] text-[var(--an-text-muted)]">24/7 Cloud + Local</div>
+              <div className="mt-0.5 font-mono text-[11px] text-[var(--an-text-muted)]">
+                {stats.lastRun ? `Last run ${new Date(stats.lastRun).toLocaleString()}` : "24/7 Cloud + Local"}
+              </div>
             </div>
 
             <div className="an-subpanel p-3.5">
