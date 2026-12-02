@@ -4,6 +4,7 @@ import { EvidenceApiError } from "@gensyn-ai/gensyn-delphi-sdk";
 import { checkNoveltyAndCap, computeClaimHash, computeQualificationProgress } from "../src/dedup.mjs";
 import { DelphiService } from "../src/delphiService.mjs";
 import { fetchNewsRssSources, fetchOfficialApiSources } from "../src/sources.mjs";
+import { buildJudgeStats, buildLessons, scoreMarket, winRate } from "../src/learning.mjs";
 import { synthesizeEvidencePacket } from "../src/verifier.mjs";
 
 const MARKET = "0x1d93301a27f43e038363fba7b37cf24ba026450a";
@@ -218,4 +219,29 @@ test("sources enforce when:14d freshness on Google News RSS and parse official A
   assert.equal(official.length, 2);
   assert.match(official[0].excerpt, /112 cm/);
   assert.match(official[1].excerpt, /bun-v1\.4\.5/);
+});
+
+test("learning loop: empty history is neutral; verdicts shift scores and produce lessons", () => {
+  const empty = buildJudgeStats([]);
+  assert.equal(buildLessons([]), null);
+  assert.equal(scoreMarket({ category: "x", dataSources: ["https://a.org/p"] }, empty), 0.5);
+
+  const rows = [
+    { verdict: "accepted", category: "releases_standards", links: ["https://api.github.com/repos/o/r/releases"], note: "Node v26.14.0 published 2026-11-30", reason: "ok" },
+    { verdict: "duplicate", category: "niche_communities", links: ["https://www.formula1.com/en/results/2026/drivers"], note: "Russell 3rd", reason: "We already have this information." },
+    { verdict: "duplicate", category: "niche_communities", links: ["https://www.formula1.com/en/results/2026/team"], note: "McLaren 4th", reason: "We already have this information." },
+    { verdict: "queued", category: "weather_energy_crops", links: [], note: "pending" },
+  ];
+  const stats = buildJudgeStats(rows);
+  assert.equal(stats.judged, 3);
+  assert.ok(winRate(stats.byCategory, "releases_standards") > winRate(stats.byCategory, "niche_communities"));
+  const good = scoreMarket({ category: "releases_standards", dataSources: ["https://api.github.com/x"] }, stats);
+  const bad = scoreMarket({ category: "niche_communities", dataSources: ["https://www.formula1.com/y"] }, stats);
+  assert.ok(good > 0.5 && bad < 0.5 && good > bad);
+
+  const lessons = buildLessons(rows);
+  assert.equal(lessons.acceptanceRate, "1/3");
+  assert.equal(lessons.acceptedExamples.length, 1);
+  assert.equal(lessons.rejectedExamples.length, 2);
+  assert.match(lessons.rejectedExamples[0].judgeReason, /already have/);
 });

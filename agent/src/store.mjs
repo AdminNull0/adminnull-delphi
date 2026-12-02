@@ -38,7 +38,7 @@ export class SupabaseStore {
   async getPriorSubmissions() {
     if (!this.enabled) return [];
     const rows = await this._req(
-      "adminnull_submissions?select=delphi_submission_id,market_address,claim_hash,note,status,verdict,bounty_amount&order=created_at.desc&limit=500",
+      "adminnull_submissions?select=delphi_submission_id,market_address,claim_hash,note,links,category,status,verdict,reason,bounty_amount&order=created_at.desc&limit=500",
       "GET"
     );
     return Array.isArray(rows) ? rows : [];

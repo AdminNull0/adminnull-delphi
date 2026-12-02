@@ -1,7 +1,9 @@
 /**
  * Fail-closed LLM evidence packet synthesizer.
- * Cascades across configured providers (Gemini -> OpenRouter free tier) and strictly blocks unverified URLs.
+ * Cascades across configured providers (Gemini -> Gemini Lite -> OpenRouter free tier) and strictly blocks unverified URLs.
  */
+const exhaustedUntil = new Map();
+
 export async function synthesizeEvidencePacket({
   market,
   fetchedSources,
@@ -9,6 +11,7 @@ export async function synthesizeEvidencePacket({
   minNoveltyScore = 0.72,
   geminiApiKey = "",
   openRouterApiKey = "",
+  lessons = null,
   fetchImpl = fetch,
 }) {
   if (!fetchedSources || fetchedSources.length === 0) {
@@ -24,6 +27,15 @@ export async function synthesizeEvidencePacket({
       model: "gemini-flash-latest",
       jsonMode: true,
       timeoutMs: 12000,
+    });
+    // Separate free-tier quota bucket: keeps the agent alive when gemini-flash-latest hits its daily limit.
+    providers.push({
+      name: "gemini-lite",
+      endpoint: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+      apiKey: geminiApiKey,
+      model: "gemini-3.5-flash-lite",
+      jsonMode: true,
+      timeoutMs: 15000,
     });
   }
   if (openRouterApiKey) {
@@ -52,6 +64,7 @@ export async function synthesizeEvidencePacket({
     "3b. The fact MUST quote an explicit number, ranking, date, or status that literally appears in the cited excerpt. NEVER infer from absence (e.g. 'X is not listed') and never speculate.",
     "3c. Prefer facts that a typical forum participant would NOT already know: precise values, timestamps, thresholds vs. current level, or scheduled-release details. Skip obvious headline facts.",
     "3d. The fact's own date must be today or later than the newest existing note; do not restate older data.",
+    "3e. If 'learnedFromJudge' is present, it holds REAL past judge outcomes for this agent. Imitate the style of acceptedExamples (precise, directly tied to the resolution criteria). Avoid the patterns in rejectedExamples: 'duplicate' means the judge already had that information, so skip facts that merely restate widely available headline data; 'irrelevant' means the fact did not bear on the resolution window.",
     '4. Reply ONLY valid raw JSON with keys: {"shouldSubmit": boolean, "date": "YYYY-MM-DD", "fact": string, "sourceUrl": string, "directionalImpact": "YES"|"NO"|"NEUTRAL", "noveltyScore": number (0..1), "rationale": string}.',
   ].join("\n");
 
@@ -61,6 +74,7 @@ export async function synthesizeEvidencePacket({
     evidenceCutoffAt: market.evidenceCutoffAt,
     resolutionCriteria: String(market.resolutionCriteria || "").slice(0, 1200),
     existingNotes: existingNotes.slice(0, 6),
+    learnedFromJudge: lessons || undefined,
     fetchedSources: fetchedSources.map((s) => ({
       url: s.url,
       title: s.title,
@@ -73,6 +87,12 @@ export async function synthesizeEvidencePacket({
   let lastFailureReason = "ALL_LLM_PROVIDERS_FAILED";
 
   for (const provider of providers) {
+    // Circuit breaker: a provider that returned 429 is skipped for 30 min so we stop burning
+    // quota/time on calls that are guaranteed to fail.
+    if ((exhaustedUntil.get(provider.name) || 0) > Date.now()) {
+      lastFailureReason = `${provider.name}_QUOTA_EXHAUSTED`;
+      continue;
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), provider.timeoutMs);
     try {
@@ -101,6 +121,9 @@ export async function synthesizeEvidencePacket({
 
       if (!res.ok) {
         lastFailureReason = `${provider.name}_HTTP_${res.status}`;
+        if (res.status === 429) {
+          exhaustedUntil.set(provider.name, Date.now() + 30 * 60_000);
+        }
         continue;
       }
 

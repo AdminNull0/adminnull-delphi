@@ -4,6 +4,7 @@ import { loadConfig } from "./config.mjs";
 import { checkNoveltyAndCap, computeQualificationProgress } from "./dedup.mjs";
 import { DelphiService, fetchEligibleMarkets } from "./delphiService.mjs";
 import { gatherMarketSources } from "./sources.mjs";
+import { buildJudgeStats, buildLessons, scoreMarket } from "./learning.mjs";
 import { SupabaseStore } from "./store.mjs";
 import { synthesizeEvidencePacket } from "./verifier.mjs";
 
@@ -127,6 +128,7 @@ async function runSingleCycle(cfg, { dryRun }) {
       joined
     );
   };
+  const judgeStats = buildJudgeStats(priorDbRows);
   const openPool = eligible.filter(
     (m) =>
       (priorCounts.get(m.address.toLowerCase()) || 0) < 3 &&
@@ -136,6 +138,9 @@ async function runSingleCycle(cfg, { dryRun }) {
     const ca = priorCounts.get(a.address.toLowerCase()) || 0;
     const cb = priorCounts.get(b.address.toLowerCase()) || 0;
     if (ca !== cb) return ca - cb;
+    const ra = Math.round(scoreMarket(a, judgeStats) * 20);
+    const rb = Math.round(scoreMarket(b, judgeStats) * 20);
+    if (ra !== rb) return rb - ra;
     const sa = hasHighSignalApi(a) ? 0 : 1;
     const sb = hasHighSignalApi(b) ? 0 : 1;
     if (sa !== sb) return sa - sb;
@@ -199,6 +204,8 @@ async function runSingleCycle(cfg, { dryRun }) {
   let skippedDuplicates = 0;
   let errorsCount = 0;
 
+  const lessons = buildLessons(priorDbRows);
+
   for (const market of candidates) {
     if (!dryRun && submittedCount >= cfg.maxSubmitsPerRun) {
       break;
@@ -239,6 +246,7 @@ async function runSingleCycle(cfg, { dryRun }) {
       fetchedSources: sources,
       existingNotes,
       minNoveltyScore: cfg.minNoveltyScore,
+      lessons,
       geminiApiKey: cfg.geminiApiKey,
       openRouterApiKey: cfg.openRouterApiKey,
     });
