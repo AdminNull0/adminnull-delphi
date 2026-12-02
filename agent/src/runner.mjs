@@ -110,6 +110,7 @@ async function runSingleCycle(cfg, { dryRun }) {
   const priorHashes = new Set(priorDbRows.map((r) => r.claim_hash));
 
   const { totalCount, eligible } = await fetchEligibleMarkets(cfg.competitionSiteUrl);
+  await store.upsertMarketsCache(eligible).catch(() => {});
   const priorCounts = new Map();
   for (const r of priorDbRows) {
     if (r.status === "dry_run") continue;

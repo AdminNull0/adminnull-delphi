@@ -19,8 +19,11 @@ export function loadConfig(env = process.env) {
     openRouterApiKey: (env.OPENROUTER_API_KEY || "").trim(),
     supabaseUrl: (env.SUPABASE_URL || "").trim().replace(/\/$/, ""),
     supabaseServiceKey: (env.SUPABASE_SERVICE_ROLE_KEY || "").trim(),
-    maxMarketsPerRun: Math.max(1, Number(env.MAX_MARKETS_PER_RUN || 5)),
-    maxSubmitsPerRun: Math.max(1, Number(env.MAX_SUBMITS_PER_RUN || 3)),
+    maxMarketsPerRun: Math.max(1, Number(String(env.MAX_MARKETS_PER_RUN ?? "").trim() || 5)),
+    maxSubmitsPerRun:
+      env.MAX_SUBMITS_PER_RUN !== undefined && String(env.MAX_SUBMITS_PER_RUN).trim() !== ""
+        ? Math.max(0, Number(env.MAX_SUBMITS_PER_RUN))
+        : 3,
     minNoveltyScore: Number(env.MIN_NOVELTY_SCORE || 0.72),
     similarityThreshold: Number(env.SIMILARITY_THRESHOLD || 0.58),
     daemonIntervalMs: Math.max(60_000, Number(env.DAEMON_INTERVAL_MS || 20 * 60_000)),

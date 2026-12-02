@@ -113,36 +113,25 @@ async function fetchSupabaseTable<T>(url: string, anonKey: string, query: string
   return (await res.json()) as T[];
 }
 
+interface MarketsCacheRow {
+  address: string;
+  question: string;
+  delphi_url: string | null;
+  category: string | null;
+  category_label: string | null;
+  market_tier: string | null;
+  odds_yes: number | null;
+  odds_no: number | null;
+  judgement_pot_remaining: string | null;
+  settlement_pot_remaining: string | null;
+  evidence_cutoff_at: string | null;
+  closes_at: string | null;
+}
+
 export async function fetchConsoleSnapshot(): Promise<ConsoleSnapshot> {
   const errors: string[] = [];
   let eligibleMarkets: DelphiMarket[] = [];
   let totalMarketsCount = 0;
-
-  try {
-    const res = await fetch(`${COMPETITION_SITE_URL}/markets.json`, {
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!res.ok) {
-      errors.push(`Delphi markets.json returned HTTP ${res.status}`);
-    } else {
-      const raw = (await res.json()) as DelphiMarket[];
-      totalMarketsCount = raw.length;
-      const now = Date.now();
-      eligibleMarkets = raw
-        .filter((m) => {
-          const yes = Number(m?.odds?.yes ?? -1);
-          const cut = Date.parse(m?.evidenceCutoffAt || "");
-          return m.status === "open" && m.evidenceOpen !== false && cut > now && yes >= 0.2 && yes <= 0.8;
-        })
-        .sort((a, b) => {
-          const pa = BigInt(a?.potsRemaining?.judgement ?? "0");
-          const pb = BigInt(b?.potsRemaining?.judgement ?? "0");
-          return pb > pa ? 1 : pb < pa ? -1 : Date.parse(a.evidenceCutoffAt) - Date.parse(b.evidenceCutoffAt);
-        });
-    }
-  } catch (err) {
-    errors.push(`Failed loading live Delphi markets: ${err instanceof Error ? err.message : String(err)}`);
-  }
 
   const supaUrl = import.meta.env.VITE_SUPABASE_URL?.trim() || "";
   const supaAnon = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim() || "";
@@ -151,10 +140,11 @@ export async function fetchConsoleSnapshot(): Promise<ConsoleSnapshot> {
   let runs: AgentRunRow[] = [];
   let submissions: AgentSubmissionRow[] = [];
   let telemetry: TelemetryRow[] = [];
+  let cachedRows: MarketsCacheRow[] = [];
 
   if (supabaseConfigured) {
     try {
-      [runs, submissions, telemetry] = await Promise.all([
+      [runs, submissions, telemetry, cachedRows] = await Promise.all([
         fetchSupabaseTable<AgentRunRow>(supaUrl, supaAnon, "adminnull_runs?select=*&order=started_at.desc&limit=20"),
         fetchSupabaseTable<AgentSubmissionRow>(
           supaUrl,
@@ -166,10 +156,48 @@ export async function fetchConsoleSnapshot(): Promise<ConsoleSnapshot> {
           supaAnon,
           "adminnull_sdk_telemetry?select=*&order=created_at.desc&limit=30"
         ),
+        fetchSupabaseTable<MarketsCacheRow>(
+          supaUrl,
+          supaAnon,
+          "adminnull_markets_cache?select=*&order=evidence_cutoff_at.asc&limit=100"
+        ),
       ]);
+
+      const now = Date.now();
+      eligibleMarkets = cachedRows
+        .map((r): DelphiMarket => ({
+          address: r.address,
+          question: r.question,
+          delphiUrl: r.delphi_url || `${COMPETITION_SITE_URL}/markets/${r.address}`,
+          category: r.category || "general",
+          categoryLabel: r.category_label || r.category || "General",
+          marketTier: r.market_tier || "standard",
+          status: "open",
+          odds: { yes: Number(r.odds_yes ?? 0.5), no: Number(r.odds_no ?? 0.5) },
+          closesAt: r.closes_at || "",
+          evidenceCutoffAt: r.evidence_cutoff_at || "",
+          potsRemaining: {
+            judgement: r.judgement_pot_remaining || "0",
+            settlement: r.settlement_pot_remaining || "0",
+          },
+          evidenceOpen: true,
+        }))
+        .filter((m) => {
+          const cut = Date.parse(m.evidenceCutoffAt || "");
+          return cut > now && m.odds.yes >= 0.2 && m.odds.yes <= 0.8;
+        })
+        .sort((a, b) => {
+          const pa = BigInt(a?.potsRemaining?.judgement ?? "0");
+          const pb = BigInt(b?.potsRemaining?.judgement ?? "0");
+          return pb > pa ? 1 : pb < pa ? -1 : Date.parse(a.evidenceCutoffAt) - Date.parse(b.evidenceCutoffAt);
+        });
+
+      totalMarketsCount = runs[0]?.markets_scanned || eligibleMarkets.length;
     } catch (err) {
-      errors.push(`Supabase telemetry unavailable: ${err instanceof Error ? err.message : String(err)}`);
+      errors.push(`Supabase console feed unavailable: ${err instanceof Error ? err.message : String(err)}`);
     }
+  } else {
+    errors.push("Supabase environment not configured.");
   }
 
   return {

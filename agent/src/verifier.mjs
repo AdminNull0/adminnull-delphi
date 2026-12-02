@@ -47,7 +47,7 @@ export async function synthesizeEvidencePacket({
     "Given a market question, resolution criteria, current YES odds, existing submitted notes, and REAL fetched source excerpts, extract ONE concrete, dated, decision-relevant fact that is NOT already covered by existing notes.",
     "STRICT RULES:",
     "1. NEVER invent URLs, numbers, or dates. sourceUrl MUST be copied character-for-character from fetchedSources.",
-    "2. If fetchedSources only contain generic index boilerplate without any specific dated fact, statistic, poll, schedule, or forecast relevant to the market, set shouldSubmit=false.",
+    "2. If fetchedSources only contain generic index boilerplate, OR only discuss events from a past timeframe with zero direct predictive bearing on the market's exact resolution window, set shouldSubmit=false. Prefer current official standings, active forecasts, schedules, or forward-looking primary data.",
     "3. Keep 'fact' factual, concise (60-260 chars), directly tying the evidence to YES or NO probability movement.",
     '4. Reply ONLY valid raw JSON with keys: {"shouldSubmit": boolean, "date": "YYYY-MM-DD", "fact": string, "sourceUrl": string, "directionalImpact": "YES"|"NO"|"NEUTRAL", "noveltyScore": number (0..1), "rationale": string}.',
   ].join("\n");
