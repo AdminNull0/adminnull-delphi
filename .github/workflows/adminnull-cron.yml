@@ -2,20 +2,26 @@ name: AdminNull 24/7 Evidence Miner
 
 on:
   schedule:
+    # Safety net: restarts the self-chaining loop if a run ever breaks the chain.
     - cron: "*/30 * * * *"
   workflow_dispatch:
 
 concurrency:
   group: adminnull-delphi-miner
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
+  actions: write
+
+env:
+  # Minutes to wait after each mining cycle before this run re-dispatches itself.
+  CHAIN_WAIT_SECONDS: "540"
 
 jobs:
   mine-evidence:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 20
     steps:
       - name: Checkout AdminNull0/adminnull-delphi
         uses: actions/checkout@v4
@@ -47,3 +53,11 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: node agent/src/runner.mjs --once
+
+      - name: Wait, then re-dispatch this workflow (self-chaining 24/7 loop)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sleep "${CHAIN_WAIT_SECONDS}"
+          gh workflow run adminnull-cron.yml --repo "${GITHUB_REPOSITORY}" --ref "${GITHUB_REF_NAME}"
