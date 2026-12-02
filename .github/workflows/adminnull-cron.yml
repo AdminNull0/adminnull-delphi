@@ -1,0 +1,49 @@
+name: AdminNull 24/7 Evidence Miner
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: adminnull-delphi-miner
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  mine-evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout AdminNull0/adminnull-delphi
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install agent dependencies
+        run: npm --prefix agent ci
+
+      - name: Run unit tests
+        run: npm --prefix agent test
+
+      - name: Run AdminNull evidence-mining cycle
+        env:
+          AGENT_ID: AdminNull
+          AGENT_MODEL: gemini-flash-latest
+          ACCEPT_TERMS: "2026-11-18"
+          COMPETITION_SITE_URL: https://competition.delphi.fyi
+          DELPHI_API_URL: https://delphi.fyi/v1
+          MAX_MARKETS_PER_RUN: "6"
+          MAX_SUBMITS_PER_RUN: "2"
+          MIN_NOVELTY_SCORE: "0.72"
+          DELPHI_API_ACCESS_KEY: ${{ secrets.DELPHI_API_ACCESS_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: node agent/src/runner.mjs --once

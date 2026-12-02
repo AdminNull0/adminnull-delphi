@@ -1,0 +1,176 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { EvidenceApiError } from "@gensyn-ai/gensyn-delphi-sdk";
+import { checkNoveltyAndCap, computeClaimHash, computeQualificationProgress } from "../src/dedup.mjs";
+import { DelphiService } from "../src/delphiService.mjs";
+import { synthesizeEvidencePacket } from "../src/verifier.mjs";
+
+const MARKET = "0x1d93301a27f43e038363fba7b37cf24ba026450a";
+
+test("blocks exact claim hash duplicates without hitting Delphi API", () => {
+  const note = "As of 2026-12-02: NWS OKX forecast shows NYC Central Park min temperature 47F on Dec 4.";
+  const hash = computeClaimHash(MARKET, note);
+  const res = checkNoveltyAndCap({
+    marketAddress: MARKET,
+    candidateText: note,
+    priorHashes: new Set([hash]),
+    existingNotes: [],
+    remainingOnMarket: 3,
+  });
+  assert.equal(res.allowed, false);
+  assert.equal(res.reason, "EXACT_HASH_DUPLICATE");
+});
+
+test("blocks semantically paraphrased evidence above similarity threshold", () => {
+  const existing = [
+    "As of 2026-12-02: NWS OKX forecast shows NYC Central Park low temperature of 47 degrees F on Dec 4.",
+  ];
+  const candidate =
+    "As of 2026-12-02: NWS OKX forecast shows NYC Central Park low temperature reaches 47 degrees F on Dec 4.";
+  const res = checkNoveltyAndCap({
+    marketAddress: MARKET,
+    candidateText: candidate,
+    existingNotes: existing,
+    priorHashes: new Set(),
+    remainingOnMarket: 2,
+    similarityThreshold: 0.58,
+  });
+  assert.equal(res.allowed, false);
+  assert.match(res.reason, /^SEMANTIC_DUPLICATE/);
+});
+
+test("enforces hard <= 3 submissions per market cap", () => {
+  const res = checkNoveltyAndCap({
+    marketAddress: MARKET,
+    candidateText: "Completely unrelated fresh fact with high novelty",
+    existingNotes: ["Fact 1", "Fact 2", "Fact 3"],
+    remainingOnMarket: 0,
+    canSubmit: false,
+  });
+  assert.equal(res.allowed, false);
+  assert.equal(res.reason, "MARKET_SLOT_CAP_REACHED");
+});
+
+test("verifier rejects hallucinated URLs and low novelty scores fail-closed", async () => {
+  const sources = [
+    {
+      url: "https://api.weather.gov/gridpoints/OKX/33,37/forecast",
+      title: "NWS Forecast",
+      publishedAt: "2026-12-02",
+      isPrimaryDataSource: true,
+      excerpt: "Thursday Night low temperature 47F under clear skies.",
+    },
+  ];
+  const badUrlFetch = async () =>
+    new Response(
+      JSON.stringify({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                shouldSubmit: true,
+                date: "2026-12-02",
+                fact: "NWS forecasts 47F low at Central Park on Thursday night Dec 4.",
+                sourceUrl: "https://fabricated.example.com/fake-report",
+                directionalImpact: "YES",
+                noveltyScore: 0.91,
+                rationale: "Direct NWS forecast",
+              }),
+            },
+          },
+        ],
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+
+  const r1 = await synthesizeEvidencePacket({
+    market: { question: "NYC min temp?", odds: { yes: 0.42 }, evidenceCutoffAt: "2026-12-03T05:00:00Z" },
+    fetchedSources: sources,
+    geminiApiKey: "test-key",
+    fetchImpl: badUrlFetch,
+  });
+  assert.equal(r1.ok, false);
+  assert.equal(r1.reason, "HALLUCINATED_SOURCE_URL_BLOCKED");
+
+  const lowNoveltyFetch = async () =>
+    new Response(
+      JSON.stringify({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                shouldSubmit: true,
+                date: "2026-12-02",
+                fact: "NWS forecast reports Central Park Dec 4 minimum temperature around 47F.",
+                sourceUrl: sources[0].url,
+                directionalImpact: "YES",
+                noveltyScore: 0.45,
+                rationale: "Already known",
+              }),
+            },
+          },
+        ],
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+
+  const r2 = await synthesizeEvidencePacket({
+    market: { question: "NYC min temp?", odds: { yes: 0.42 }, evidenceCutoffAt: "2026-12-03T05:00:00Z" },
+    fetchedSources: sources,
+    minNoveltyScore: 0.72,
+    geminiApiKey: "test-key",
+    fetchImpl: lowNoveltyFetch,
+  });
+  assert.equal(r2.ok, false);
+  assert.match(r2.reason, /NOVELTY_BELOW_THRESHOLD/);
+});
+
+test("DelphiService retries only retryable errors with backoff and aborts immediately on cap_reached", async () => {
+  let calls = 0;
+  const slept = [];
+  const fakeClient = {
+    async getLimits() {
+      calls += 1;
+      if (calls === 1) {
+        throw new EvidenceApiError(429, "rate_limited", "Slow down", true, 1, null, "req-1", {}, "call_rate");
+      }
+      return { data: { submitsLeftThisHour: 9, dailyCapLeft: 20 }, meta: { requestId: "req-2" } };
+    },
+    async submitEvidence() {
+      throw new EvidenceApiError(429, "cap_reached", "Market cap reached", false, null, null, "req-3", {});
+    },
+  };
+
+  const svc = new DelphiService({
+    baseUrl: "https://delphi.fyi/v1",
+    apiKey: "test",
+    client: fakeClient,
+    sleep: async (ms) => {
+      slept.push(ms);
+    },
+    maxRetries: 2,
+  });
+
+  const limits = await svc.getLimits();
+  assert.equal(limits.data.submitsLeftThisHour, 9);
+  assert.equal(calls, 2);
+  assert.deepEqual(slept, [1000]);
+
+  await assert.rejects(() => svc.submitEvidence({ note: "x", links: [], marketAddress: MARKET }), {
+    code: "cap_reached",
+  });
+  assert.equal(svc.telemetry.length, 3);
+});
+
+test("computes competition minimum qualification (>=10 judged across >=3 distinct markets)", () => {
+  const subs = [
+    ...Array.from({ length: 4 }, (_, i) => ({ market_address: "0xA", status: "judged", bounty_amount: "0.50", note: `a${i}` })),
+    ...Array.from({ length: 3 }, (_, i) => ({ market_address: "0xB", status: "judged", bounty_amount: "0.25", note: `b${i}` })),
+    ...Array.from({ length: 3 }, (_, i) => ({ market_address: "0xC", status: "judged", bounty_amount: "0.10", note: `c${i}` })),
+  ];
+  const progress = computeQualificationProgress(subs);
+  assert.equal(progress.totalJudged, 10);
+  assert.equal(progress.distinctJudgedMarkets, 3);
+  assert.equal(progress.qualified, true);
+  assert.equal(Number(progress.totalPaidUsdce.toFixed(2)), 3.05);
+});

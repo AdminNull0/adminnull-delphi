@@ -1,0 +1,12 @@
+{
+  "expo": {
+    "name": "AdminNull Delphi Miner",
+    "slug": "adminnull-delphi",
+    "owner": "admin.null0",
+    "extra": {
+      "eas": {
+        "projectId": "0a1a3d9f-1447-45de-a6d9-4c8a0714e37c"
+      }
+    }
+  }
+}

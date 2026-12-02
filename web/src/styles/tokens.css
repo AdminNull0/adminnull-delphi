@@ -1,0 +1,23 @@
+:root {
+  --an-surface-canvas: oklch(0.14 0.015 245);
+  --an-surface-panel: oklch(0.18 0.018 245);
+  --an-surface-elevated: oklch(0.21 0.02 245);
+  --an-surface-recessed: oklch(0.115 0.012 245);
+
+  --an-border-subtle: oklch(0.28 0.02 245);
+  --an-border-strong: oklch(0.38 0.025 245);
+
+  --an-text-primary: oklch(0.96 0.008 240);
+  --an-text-secondary: oklch(0.78 0.016 240);
+  --an-text-muted: oklch(0.62 0.018 240);
+
+  --an-accent: oklch(0.74 0.14 182);
+  --an-accent-tint: color-mix(in oklch, oklch(0.74 0.14 182) 14%, transparent);
+  --an-warn: oklch(0.78 0.14 75);
+  --an-warn-tint: color-mix(in oklch, oklch(0.78 0.14 75) 14%, transparent);
+  --an-danger: oklch(0.66 0.19 24);
+  --an-danger-tint: color-mix(in oklch, oklch(0.66 0.19 24) 14%, transparent);
+
+  --an-radius-outer: 14px;
+  --an-radius-inner: 10px;
+}

@@ -1,0 +1,18 @@
+{
+  "name": "adminnull-agent",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "probe": "node scripts/probe-delphi.mjs",
+    "dry-run": "node src/runner.mjs --once --dry-run",
+    "start": "node src/runner.mjs --once",
+    "daemon": "node src/runner.mjs --daemon",
+    "test": "node --test tests/agent.test.mjs"
+  },
+  "dependencies": {
+    "@gensyn-ai/gensyn-delphi-sdk": "2.4.1",
+    "dotenv": "^16.4.7",
+    "viem": "^2.23.0"
+  }
+}

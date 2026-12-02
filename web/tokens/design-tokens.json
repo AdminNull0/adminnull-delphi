@@ -1,0 +1,24 @@
+{
+  "$schema": "https://tr.designtokens.org/format/",
+  "color": {
+    "semantic": {
+      "surface": {
+        "canvas": { "$type": "color", "$value": "oklch(0.14 0.015 245)" },
+        "panel": { "$type": "color", "$value": "oklch(0.18 0.018 245)" },
+        "recessed": { "$type": "color", "$value": "oklch(0.12 0.012 245)" }
+      },
+      "text": {
+        "primary": { "$type": "color", "$value": "oklch(0.96 0.008 240)" },
+        "secondary": { "$type": "color", "$value": "oklch(0.78 0.016 240)" },
+        "muted": { "$type": "color", "$value": "oklch(0.62 0.018 240)" }
+      },
+      "accent": {
+        "primary": { "$type": "color", "$value": "oklch(0.74 0.14 182)" }
+      },
+      "status": {
+        "warn": { "$type": "color", "$value": "oklch(0.78 0.14 75)" },
+        "danger": { "$type": "color", "$value": "oklch(0.66 0.19 24)" }
+      }
+    }
+  }
+}

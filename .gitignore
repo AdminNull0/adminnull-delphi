@@ -1,0 +1,18 @@
+# Secrets & Environment
+.env
+.env.*
+!.env.example
+.dev.vars
+
+# Dependencies & Build
+node_modules/
+agent/node_modules/
+web/node_modules/
+web/dist/
+web/.vite/
+
+# Runtime & Local State
+*.sqlite*
+*.log
+.DS_Store
+agent/probe-report.json

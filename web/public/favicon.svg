@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img">
+  <title>AdminNull Delphi Miner</title>
+  <style>
+    .bg { fill: #090b10; stroke: #14b8a6; }
+    .ring { stroke: #14b8a6; }
+    .dot { fill: #f8fafc; }
+    @media (prefers-color-scheme: light) {
+      .bg { fill: #f8fafc; stroke: #0d9488; }
+      .ring { stroke: #0d9488; }
+      .dot { fill: #0f172a; }
+    }
+  </style>
+  <rect class="bg" x="3" y="3" width="58" height="58" rx="14" stroke-width="2.5" />
+  <circle class="ring" cx="32" cy="32" r="15" fill="none" stroke-width="3.5" />
+  <path class="ring" d="M32 10 V20 M32 44 V54 M10 32 H20 M44 32 H54" stroke-width="3" stroke-linecap="round" />
+  <circle class="dot" cx="32" cy="32" r="4.5" />
+</svg>

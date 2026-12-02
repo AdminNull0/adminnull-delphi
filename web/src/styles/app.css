@@ -1,0 +1,56 @@
+@import "tailwindcss";
+@import "./tokens.css";
+
+html {
+  color-scheme: dark;
+  scroll-padding-top: 84px;
+}
+
+body {
+  margin: 0;
+  background-color: var(--an-surface-canvas);
+  background-image: linear-gradient(to bottom, oklch(0.16 0.018 245), var(--an-surface-canvas));
+  color: var(--an-text-primary);
+  font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+section {
+  scroll-margin-top: 84px;
+}
+
+.an-panel {
+  background-color: var(--an-surface-panel);
+  border: 1px solid var(--an-border-subtle);
+  border-radius: var(--an-radius-outer);
+}
+
+.an-subpanel {
+  background-color: var(--an-surface-recessed);
+  border: 1px solid var(--an-border-subtle);
+  border-radius: var(--an-radius-inner);
+}
+
+.an-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.an-interactive {
+  transition-property: opacity, transform;
+  transition-duration: 150ms;
+  transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.an-interactive:focus-visible,
+button:focus-visible,
+a:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--an-accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .an-interactive {
+    transition-duration: 1ms;
+  }
+}
