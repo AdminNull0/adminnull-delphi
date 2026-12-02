@@ -58,7 +58,7 @@ export function App() {
     const judgedSubs = liveSubs.filter((s) => s.status === "judged");
     const distinctActiveMarkets = new Set(liveSubs.map((s) => s.market_address.toLowerCase())).size;
     const distinctJudgedMarkets = new Set(judgedSubs.map((s) => s.market_address.toLowerCase())).size;
-    const earnedUsdce = liveSubs.reduce((sum, s) => {
+    const totalBaseUnits = liveSubs.reduce((sum, s) => {
       const v = Number(s.bounty_amount || 0);
       return Number.isFinite(v) ? sum + v : sum;
     }, 0);
@@ -71,7 +71,7 @@ export function App() {
       judgedCount: judgedSubs.length,
       distinctActiveMarkets,
       distinctJudgedMarkets,
-      earnedUsdce: earnedUsdce.toFixed(2),
+      earnedUsdce: formatBaseUsdce(totalBaseUnits),
       runsCount: runs.length,
       avgLatency,
     };
@@ -314,18 +314,25 @@ export function App() {
                       <td className="px-4 py-3">
                         <span
                           className={`inline-block rounded px-2 py-0.5 font-mono text-[11px] font-semibold uppercase ${
-                            sub.status === "judged"
+                            sub.verdict === "accepted" || (sub.status === "judged" && !sub.verdict)
                               ? "bg-[var(--an-accent-tint)] text-[var(--an-accent)]"
-                              : sub.status === "rejected" || sub.status === "failed"
+                              : sub.status === "rejected" ||
+                                  sub.status === "failed" ||
+                                  sub.verdict === "irrelevant" ||
+                                  sub.verdict === "rejected"
                                 ? "bg-[var(--an-danger-tint)] text-[var(--an-danger)]"
                                 : "bg-[var(--an-warn-tint)] text-[var(--an-warn)]"
                           }`}
                         >
-                          {sub.status}
+                          {sub.verdict ? `${sub.status} · ${sub.verdict}` : sub.status}
                         </span>
-                        {sub.bounty_amount ? (
+                        {Number(sub.bounty_amount || 0) > 0 ? (
                           <div className="mt-1 font-mono text-[11px] an-tabular text-[var(--an-accent)]">
-                            ${sub.bounty_amount} USDC.e
+                            ${formatBaseUsdce(sub.bounty_amount)} USDC.e
+                          </div>
+                        ) : sub.verdict === "accepted" && sub.zero_pay_reason ? (
+                          <div className="mt-1 font-mono text-[11px] text-[var(--an-text-muted)]">
+                            Settlement eligible ({sub.zero_pay_reason})
                           </div>
                         ) : null}
                       </td>
