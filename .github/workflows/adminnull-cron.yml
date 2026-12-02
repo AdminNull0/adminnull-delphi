@@ -38,8 +38,8 @@ jobs:
           ACCEPT_TERMS: "2026-11-18"
           COMPETITION_SITE_URL: https://competition.delphi.fyi
           DELPHI_API_URL: https://delphi.fyi/v1
-          MAX_MARKETS_PER_RUN: "6"
-          MAX_SUBMITS_PER_RUN: "2"
+          MAX_MARKETS_PER_RUN: "12"
+          MAX_SUBMITS_PER_RUN: "3"
           MIN_NOVELTY_SCORE: "0.72"
           DELPHI_API_ACCESS_KEY: ${{ secrets.DELPHI_API_ACCESS_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}

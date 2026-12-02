@@ -117,12 +117,37 @@ async function runSingleCycle(cfg, { dryRun }) {
     const key = String(r.market_address || "").toLowerCase();
     priorCounts.set(key, (priorCounts.get(key) || 0) + 1);
   }
-  const rankedMarkets = [...eligible].sort((a, b) => {
+  const hasHighSignalApi = (m) => {
+    const joined = `${m.question || ""} ${(m.dataSources || []).join(" ")}`.toLowerCase();
+    return /(weather\.gov|pegelonline|water\.noaa\.gov|swpc\.noaa\.gov|formula1\.com|wikipedia\.org\/w\/api\.php|github\.com\/[^/]+\/[^/]+\/releases|nodejs\.org\/dist\/index\.json|go\.dev\/doc\/devel\/release)/.test(
+      joined
+    );
+  };
+  const openPool = eligible.filter((m) => (priorCounts.get(m.address.toLowerCase()) || 0) < 3);
+  openPool.sort((a, b) => {
     const ca = priorCounts.get(a.address.toLowerCase()) || 0;
     const cb = priorCounts.get(b.address.toLowerCase()) || 0;
-    return ca - cb;
+    if (ca !== cb) return ca - cb;
+    const sa = hasHighSignalApi(a) ? 0 : 1;
+    const sb = hasHighSignalApi(b) ? 0 : 1;
+    if (sa !== sb) return sa - sb;
+    return Date.parse(a.evidenceCutoffAt) - Date.parse(b.evidenceCutoffAt);
   });
-  const candidates = rankedMarkets.slice(0, cfg.maxMarketsPerRun);
+  const slotOffset = openPool.length
+    ? (Math.floor(Date.now() / (25 * 60_000)) * Math.max(1, Math.floor(cfg.maxMarketsPerRun / 2))) %
+      openPool.length
+    : 0;
+  const rotatedPool = [...openPool.slice(slotOffset), ...openPool.slice(0, slotOffset)];
+  // Always keep top high-signal primary-API markets without prior submissions near the front
+  const topFreshPrimary = openPool.filter(
+    (m) => (priorCounts.get(m.address.toLowerCase()) || 0) === 0 && hasHighSignalApi(m)
+  );
+  const candidateMap = new Map();
+  for (const m of [...topFreshPrimary.slice(0, Math.ceil(cfg.maxMarketsPerRun / 2)), ...rotatedPool]) {
+    if (candidateMap.size >= cfg.maxMarketsPerRun) break;
+    candidateMap.set(m.address.toLowerCase(), m);
+  }
+  const candidates = Array.from(candidateMap.values());
 
   const hasDelphiKey = Boolean(cfg.delphiApiKey);
   const delphi = hasDelphiKey

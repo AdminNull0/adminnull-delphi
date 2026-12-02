@@ -3,6 +3,7 @@ import test from "node:test";
 import { EvidenceApiError } from "@gensyn-ai/gensyn-delphi-sdk";
 import { checkNoveltyAndCap, computeClaimHash, computeQualificationProgress } from "../src/dedup.mjs";
 import { DelphiService } from "../src/delphiService.mjs";
+import { fetchNewsRssSources, fetchOfficialApiSources } from "../src/sources.mjs";
 import { synthesizeEvidencePacket } from "../src/verifier.mjs";
 
 const MARKET = "0x1d93301a27f43e038363fba7b37cf24ba026450a";
@@ -173,4 +174,48 @@ test("computes competition minimum qualification (>=10 judged across >=3 distinc
   assert.equal(progress.distinctJudgedMarkets, 3);
   assert.equal(progress.qualified, true);
   assert.equal(Number(progress.totalPaidUsdce.toFixed(2)), 3.05);
+});
+
+test("sources enforce when:14d freshness on Google News RSS and parse official APIs", async () => {
+  const seenUrls = [];
+  const mockFetch = async (url) => {
+    seenUrls.push(String(url));
+    if (String(url).includes("news.google.com/rss")) {
+      return new Response(
+        `<rss><channel><item><title>Recent Report</title><link>https://example.org/news1</link><pubDate>Wed, 02 Dec 2026 10:00:00 GMT</pubDate><description>Fresh metric update</description></item></channel></rss>`,
+        { status: 200, headers: { "Content-Type": "application/xml" } }
+      );
+    }
+    if (String(url).includes("pegelonline.wsv.de")) {
+      return new Response(
+        JSON.stringify({ timestamp: "2026-12-02T18:00:00+01:00", value: 112, trend: -1, stateMnwMhw: "normal" }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    if (String(url).includes("api.github.com/repos/oven-sh/bun/releases")) {
+      return new Response(
+        JSON.stringify([{ tag_name: "bun-v1.4.5", published_at: "2026-12-01T12:00:00Z", prerelease: false }]),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    return new Response("not found", { status: 404 });
+  };
+
+  const rss = await fetchNewsRssSources("Canada unemployment rate", mockFetch, 3);
+  assert.equal(rss.length, 1);
+  assert.match(seenUrls[0], /when%3A14d/);
+
+  const official = await fetchOfficialApiSources(
+    {
+      question: "Will the Rhine gauge at Kaub read below 85 cm and oven-sh/bun release?",
+      dataSources: [
+        "https://pegelonline.wsv.de/gast/pegelinformationen",
+        "https://github.com/oven-sh/bun/releases",
+      ],
+    },
+    mockFetch
+  );
+  assert.equal(official.length, 2);
+  assert.match(official[0].excerpt, /112 cm/);
+  assert.match(official[1].excerpt, /bun-v1\.4\.5/);
 });

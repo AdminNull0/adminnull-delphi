@@ -84,7 +84,8 @@ export async function fetchDeclaredSource(url, fetchImpl = fetch) {
  */
 export async function fetchNewsRssSources(query, fetchImpl = fetch, maxItems = 4) {
   if (!query) return [];
-  const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=en-US&gl=US&ceid=US:en`;
+  const freshQuery = query.includes("when:") ? query : `${query} when:14d`;
+  const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(freshQuery)}&hl=en-US&gl=US&ceid=US:en`;
   try {
     const res = await fetchImpl(rssUrl, {
       signal: AbortSignal.timeout(8000),
@@ -154,6 +155,102 @@ export async function fetchNwsIfApplicable(market, fetchImpl = fetch) {
   }
 }
 
+async function fetchJsonSafe(url, fetchImpl = fetch, accept = "application/json") {
+  try {
+    const res = await fetchImpl(url, {
+      signal: AbortSignal.timeout(8000),
+      headers: { "User-Agent": USER_AGENT, Accept: accept },
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Fetch zero-key official public API feeds (Pegelonline, NOAA NWPS/SWPC, GitHub Releases)
+ * matching a prediction market's question or declared dataSources.
+ */
+export async function fetchOfficialApiSources(market, fetchImpl = fetch) {
+  const dsList = Array.isArray(market?.dataSources) ? market.dataSources : [];
+  const joined = `${market?.question || ""} ${dsList.join(" ")}`.toLowerCase();
+  const out = [];
+
+  // Rhine river gauge at Kaub (WSV Pegelonline)
+  if (joined.includes("pegelonline.wsv.de") || joined.includes("kaub")) {
+    const url = "https://www.pegelonline.wsv.de/webservices/rest-api/v2/stations/KAUB/W/currentmeasurement.json";
+    const data = await fetchJsonSafe(url, fetchImpl);
+    if (data && data.value !== undefined && data.timestamp) {
+      out.push({
+        url,
+        title: "WSV Pegelonline KAUB Current Water Level",
+        publishedAt: String(data.timestamp).slice(0, 10),
+        excerpt: `KAUB station measurement at ${data.timestamp}: water level ${data.value} cm (trend=${data.trend ?? "n/a"}, state=${data.stateMnwMhw ?? "n/a"}).`,
+        isPrimaryDataSource: true,
+      });
+    }
+  }
+
+  // NOAA NWPS River Gauge CIRI2 (Ohio River at Cairo, IL)
+  if (joined.includes("water.noaa.gov/gauges/ciri2") || joined.includes("ciri2")) {
+    const url = "https://api.water.noaa.gov/nwps/v1/gauges/CIRI2/stageflow";
+    const data = await fetchJsonSafe(url, fetchImpl);
+    const obs = data?.observed?.data?.slice(-2) || [];
+    const fcst = data?.forecast?.data?.slice(0, 4) || [];
+    if (obs.length || fcst.length) {
+      const obsTxt = obs.map((p) => `obs ${p.validTime}: ${p.primary} ft`).join("; ");
+      const fcstTxt = fcst.map((p) => `fcst ${p.validTime}: ${p.primary} ft`).join("; ");
+      out.push({
+        url,
+        title: "NOAA NWPS CIRI2 Observed & Forecast Stage",
+        publishedAt: String((obs.at(-1) || fcst[0])?.validTime || new Date().toISOString()).slice(0, 10),
+        excerpt: `CIRI2 river stage: ${[obsTxt, fcstTxt].filter(Boolean).join(" | ")}`.slice(0, 2400),
+        isPrimaryDataSource: true,
+      });
+    }
+  }
+
+  // NOAA SWPC Planetary K-index Forecast
+  if (joined.includes("swpc.noaa.gov") || joined.includes("planetary k-index") || joined.includes("k-index")) {
+    const url = "https://services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json";
+    const data = await fetchJsonSafe(url, fetchImpl);
+    if (Array.isArray(data) && data.length > 1) {
+      const recent = data.slice(-8).map((row) => Array.isArray(row) ? `${row[0]}: Kp=${row[1]} (${row[2] || "est"})` : JSON.stringify(row));
+      out.push({
+        url,
+        title: "NOAA SWPC Planetary K-index Forecast JSON",
+        publishedAt: new Date().toISOString().slice(0, 10),
+        excerpt: `SWPC 3-hour Planetary K-index entries: ${recent.join(" | ")}`.slice(0, 2400),
+        isPrimaryDataSource: true,
+      });
+    }
+  }
+
+  // GitHub Releases API for releases_standards markets
+  for (const ds of dsList) {
+    const match = /^https?:\/\/github\.com\/([^/]+)\/([^/]+)\/releases/i.exec(String(ds));
+    if (!match) continue;
+    const apiUrl = `https://api.github.com/repos/${match[1]}/${match[2]}/releases?per_page=5`;
+    const releases = await fetchJsonSafe(apiUrl, fetchImpl, "application/vnd.github+json");
+    if (Array.isArray(releases) && releases.length) {
+      const summary = releases
+        .slice(0, 5)
+        .map((r) => `${r.tag_name} (published=${String(r.published_at || "").slice(0, 10)}, prerelease=${Boolean(r.prerelease)})`)
+        .join(" | ");
+      out.push({
+        url: apiUrl,
+        title: `GitHub Releases API (${match[1]}/${match[2]})`,
+        publishedAt: String(releases[0]?.published_at || new Date().toISOString()).slice(0, 10),
+        excerpt: `Latest releases for ${match[1]}/${match[2]}: ${summary}`.slice(0, 2400),
+        isPrimaryDataSource: true,
+      });
+    }
+  }
+
+  return out;
+}
+
 /**
  * Gather all verified live primary & dated news sources for a market.
  */
@@ -163,6 +260,7 @@ export async function gatherMarketSources(market, fetchImpl = fetch) {
     tasks.push(fetchDeclaredSource(ds, fetchImpl));
   }
   tasks.push(fetchNwsIfApplicable(market, fetchImpl));
+  tasks.push(fetchOfficialApiSources(market, fetchImpl));
   const query = buildSearchQuery(market.question);
   tasks.push(fetchNewsRssSources(query, fetchImpl, 4));
 
