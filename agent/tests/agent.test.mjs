@@ -245,3 +245,57 @@ test("learning loop: empty history is neutral; verdicts shift scores and produce
   assert.equal(lessons.rejectedExamples.length, 2);
   assert.match(lessons.rejectedExamples[0].judgeReason, /already have/);
 });
+
+test("verifier cascades past 429/402 providers cleanly to SambaNova gemma-4-31B-it", async () => {
+  const sources = [
+    {
+      url: "https://www.pegelonline.wsv.de/webservices/rest-api/v2/stations/KAUB/W/currentmeasurement.json",
+      title: "WSV KAUB",
+      publishedAt: "2026-12-02",
+      isPrimaryDataSource: true,
+      excerpt: "KAUB station measurement: water level 112 cm at 2026-12-02T18:00:00Z.",
+    },
+  ];
+  const mockFetch = async (url) => {
+    const target = String(url);
+    if (target.includes("generativelanguage.googleapis.com")) {
+      return new Response(JSON.stringify({ error: { code: 429, message: "quota exceeded" } }), { status: 429 });
+    }
+    if (target.includes("api.sambanova.ai")) {
+      return new Response(
+        JSON.stringify({
+          model: "gemma-4-31B-it",
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  shouldSubmit: true,
+                  date: "2026-12-02",
+                  fact: "WSV Pegelonline KAUB gauge measured 112 cm at 18:00 UTC on 2026-12-02.",
+                  sourceUrl: sources[0].url,
+                  directionalImpact: "NO",
+                  noveltyScore: 0.88,
+                  rationale: "Live official station measurement",
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    return new Response("unexpected", { status: 500 });
+  };
+
+  const out = await synthesizeEvidencePacket({
+    market: { question: "Rhine gauge at Kaub below 85 cm?", odds: { yes: 0.35 }, evidenceCutoffAt: "2026-12-06T12:00:00Z" },
+    fetchedSources: sources,
+    geminiApiKey: "g-quota-test",
+    sambaNovaApiKey: "sb-test",
+    fetchImpl: mockFetch,
+  });
+  assert.equal(out.ok, true);
+  assert.equal(out.provider, "sambanova");
+  assert.equal(out.model, "gemma-4-31B-it");
+  assert.match(out.note, /112 cm/);
+});

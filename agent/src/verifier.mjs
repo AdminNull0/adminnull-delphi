@@ -10,6 +10,8 @@ export async function synthesizeEvidencePacket({
   existingNotes = [],
   minNoveltyScore = 0.72,
   geminiApiKey = "",
+  sambaNovaApiKey = "",
+  mistralApiKey = "",
   openRouterApiKey = "",
   lessons = null,
   fetchImpl = fetch,
@@ -28,7 +30,7 @@ export async function synthesizeEvidencePacket({
       jsonMode: true,
       timeoutMs: 12000,
     });
-    // Separate free-tier quota bucket: keeps the agent alive when gemini-flash-latest hits its daily limit.
+    // Separate free-tier quota buckets: keep mining when gemini-flash-latest hits its daily limit.
     providers.push({
       name: "gemini-lite",
       endpoint: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
@@ -36,6 +38,34 @@ export async function synthesizeEvidencePacket({
       model: "gemini-3.5-flash-lite",
       jsonMode: true,
       timeoutMs: 15000,
+    });
+    providers.push({
+      name: "gemini-lite-latest",
+      endpoint: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+      apiKey: geminiApiKey,
+      model: "gemini-flash-lite-latest",
+      jsonMode: true,
+      timeoutMs: 15000,
+    });
+  }
+  if (sambaNovaApiKey) {
+    providers.push({
+      name: "sambanova",
+      endpoint: "https://api.sambanova.ai/v1/chat/completions",
+      apiKey: sambaNovaApiKey,
+      model: "gemma-4-31B-it",
+      jsonMode: false,
+      timeoutMs: 20000,
+    });
+  }
+  if (mistralApiKey) {
+    providers.push({
+      name: "mistral",
+      endpoint: "https://api.mistral.ai/v1/chat/completions",
+      apiKey: mistralApiKey,
+      model: "mistral-small-latest",
+      jsonMode: true,
+      timeoutMs: 18000,
     });
   }
   if (openRouterApiKey) {
@@ -121,7 +151,7 @@ export async function synthesizeEvidencePacket({
 
       if (!res.ok) {
         lastFailureReason = `${provider.name}_HTTP_${res.status}`;
-        if (res.status === 429) {
+        if (res.status === 429 || res.status === 402) {
           exhaustedUntil.set(provider.name, Date.now() + 30 * 60_000);
         }
         continue;
