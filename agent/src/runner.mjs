@@ -248,6 +248,7 @@ async function runSingleCycle(cfg, { dryRun }) {
       minNoveltyScore: cfg.minNoveltyScore,
       lessons,
       geminiApiKey: cfg.geminiApiKey,
+      nvidiaNimApiKey: cfg.nvidiaNimApiKey,
       sambaNovaApiKey: cfg.sambaNovaApiKey,
       mistralApiKey: cfg.mistralApiKey,
       openRouterApiKey: cfg.openRouterApiKey,

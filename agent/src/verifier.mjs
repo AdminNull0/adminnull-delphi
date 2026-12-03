@@ -10,6 +10,7 @@ export async function synthesizeEvidencePacket({
   existingNotes = [],
   minNoveltyScore = 0.72,
   geminiApiKey = "",
+  nvidiaNimApiKey = "",
   sambaNovaApiKey = "",
   mistralApiKey = "",
   openRouterApiKey = "",
@@ -46,6 +47,24 @@ export async function synthesizeEvidencePacket({
       model: "gemini-flash-lite-latest",
       jsonMode: true,
       timeoutMs: 15000,
+    });
+  }
+  if (nvidiaNimApiKey) {
+    providers.push({
+      name: "nvidia-nim",
+      endpoint: "https://integrate.api.nvidia.com/v1/chat/completions",
+      apiKey: nvidiaNimApiKey,
+      model: "nvidia/nemotron-3.5-bolt-e4b",
+      jsonMode: false,
+      timeoutMs: 18000,
+    });
+    providers.push({
+      name: "nvidia-nim-large",
+      endpoint: "https://integrate.api.nvidia.com/v1/chat/completions",
+      apiKey: nvidiaNimApiKey,
+      model: "mistralai/mistral-large-4-1t-a52b",
+      jsonMode: false,
+      timeoutMs: 25000,
     });
   }
   if (sambaNovaApiKey) {

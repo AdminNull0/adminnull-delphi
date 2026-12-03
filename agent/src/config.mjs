@@ -16,6 +16,7 @@ export function loadConfig(env = process.env) {
     delphiApiKey: (env.DELPHI_API_ACCESS_KEY || env.DELPHI_API_KEY || "").trim(),
     acceptTermsVersion: (env.ACCEPT_TERMS || "").trim() || null,
     geminiApiKey: (env.GEMINI_API_KEY || "").trim(),
+    nvidiaNimApiKey: (env.NVIDIA_NIM_API_KEY || "").trim(),
     sambaNovaApiKey: (env.SAMBANOVA_API_KEY || "").trim(),
     mistralApiKey: (env.MISTRAL_API_KEY || "").trim(),
     openRouterApiKey: (env.OPENROUTER_API_KEY || "").trim(),
