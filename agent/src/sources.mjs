@@ -2,9 +2,7 @@ const USER_AGENT = "AdminNull-EvidenceMiner/1.0 (+https://github.com/AdminNull0)
 
 function stripHtml(html) {
   return html
-    .replace(/<script[\s\S]*?<\/script>/gi, " ")
-    .replace(/<style[\s\S]*?<\/style>/gi, " ")
-    .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ")
+    .replace(/<(script|style|noscript|header|nav|footer|aside|svg)[\s\S]*?<\/\1>/gi, " ")
     .replace(/<[^>]+>/g, " ")
     .replace(/&nbsp;/gi, " ")
     .replace(/&amp;/gi, "&")
@@ -79,13 +77,45 @@ export async function fetchDeclaredSource(url, fetchImpl = fetch) {
 }
 
 /**
+ * Map regional / non-English market topics to the local Google News RSS locale.
+ */
+export function detectMarketLocale(question = "") {
+  const q = String(question || "").toLowerCase();
+  const table = [
+    [/mexico|inegi|inpc/, { hl: "es-419", gl: "MX", ceid: "MX:es-419" }],
+    [/bundestag|germany|german|zurich|gemeinderat|pflegeneuordnungsgesetz/, { hl: "de", gl: "DE", ceid: "DE:de" }],
+    [/poland|sejm/, { hl: "pl", gl: "PL", ceid: "PL:pl" }],
+    [/japan|esri|house of councillors|house of representatives|shugiin/, { hl: "ja", gl: "JP", ceid: "JP:ja" }],
+    [/france|article 49\.3|plfss|assemblee/, { hl: "fr", gl: "FR", ceid: "FR:fr" }],
+    [/brazil|ibge|ipca/, { hl: "pt-BR", gl: "BR", ceid: "BR:pt-419" }],
+    [/ukraine|verkhovna rada/, { hl: "uk", gl: "UA", ceid: "UA:uk" }],
+    [/slovenia|dvk/, { hl: "sl", gl: "SI", ceid: "SI:sl" }],
+    [/estonia|riigikogu/, { hl: "et", gl: "EE", ceid: "EE:et" }],
+    [/south korea|chief justice jo/, { hl: "ko", gl: "KR", ceid: "KR:ko" }],
+    [/knesset|eisenkot|israel/, { hl: "he", gl: "IL", ceid: "IL:he" }],
+  ];
+  for (const [re, loc] of table) {
+    if (re.test(q)) return loc;
+  }
+  return { hl: "en-US", gl: "US", ceid: "US:en" };
+}
+
+/**
  * Query live Google News RSS for recent dated articles matching the market question.
  * Returns only items whose link responds cleanly when probed.
  */
-export async function fetchNewsRssSources(query, fetchImpl = fetch, maxItems = 4) {
+export async function fetchNewsRssSources(
+  query,
+  fetchImpl = fetch,
+  maxItems = 4,
+  locale = { hl: "en-US", gl: "US", ceid: "US:en" }
+) {
   if (!query) return [];
   const freshQuery = query.includes("when:") ? query : `${query} when:14d`;
-  const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(freshQuery)}&hl=en-US&gl=US&ceid=US:en`;
+  const hl = encodeURIComponent(locale?.hl || "en-US");
+  const gl = encodeURIComponent(locale?.gl || "US");
+  const ceid = encodeURIComponent(locale?.ceid || "US:en");
+  const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(freshQuery)}&hl=${hl}&gl=${gl}&ceid=${ceid}`;
   try {
     const res = await fetchImpl(rssUrl, {
       signal: AbortSignal.timeout(8000),
@@ -125,8 +155,12 @@ export async function fetchNewsRssSources(query, fetchImpl = fetch, maxItems = 4
  * Fetch Weather.gov gridpoint forecast directly if the market cites weather.gov for NYC / US NWS CLI.
  */
 export async function fetchNwsIfApplicable(market, fetchImpl = fetch) {
-  const joined = `${market.question} ${(market.dataSources || []).join(" ")}`.toLowerCase();
-  if (!joined.includes("weather.gov") && !joined.includes("central park") && !joined.includes("nws")) {
+  const joined = `${market?.question || ""} ${(market?.dataSources || []).join(" ")}`.toLowerCase();
+  const isNycNws =
+    joined.includes("central park") ||
+    joined.includes("issuedby=nyc") ||
+    (joined.includes("forecast.weather.gov") && !joined.includes("aviationweather.gov"));
+  if (!isNycNws) {
     return null;
   }
   try {
@@ -168,8 +202,18 @@ async function fetchJsonSafe(url, fetchImpl = fetch, accept = "application/json"
   }
 }
 
+function avgCadenceDays(isoDates) {
+  if (isoDates.length < 2) return null;
+  const diffs = [];
+  for (let i = 1; i < isoDates.length; i++) {
+    const dt = (Date.parse(isoDates[i - 1]) - Date.parse(isoDates[i])) / 86_400_000;
+    if (Number.isFinite(dt) && dt > 0) diffs.push(dt);
+  }
+  return diffs.length ? (diffs.reduce((a, b) => a + b, 0) / diffs.length).toFixed(1) : null;
+}
+
 /**
- * Fetch zero-key official public API feeds (Pegelonline, NOAA NWPS/SWPC, GitHub Releases)
+ * Fetch zero-key official public API feeds with quantitative trend calculations
  * matching a prediction market's question or declared dataSources.
  */
 export async function fetchOfficialApiSources(market, fetchImpl = fetch) {
@@ -177,63 +221,163 @@ export async function fetchOfficialApiSources(market, fetchImpl = fetch) {
   const joined = `${market?.question || ""} ${dsList.join(" ")}`.toLowerCase();
   const out = [];
 
-  // Rhine river gauge at Kaub (WSV Pegelonline)
+  // Rhine river gauge at Kaub (WSV Pegelonline): current reading + 72h delta & rate
   if (joined.includes("pegelonline.wsv.de") || joined.includes("kaub")) {
-    const url = "https://www.pegelonline.wsv.de/webservices/rest-api/v2/stations/KAUB/W/currentmeasurement.json";
-    const data = await fetchJsonSafe(url, fetchImpl);
-    if (data && data.value !== undefined && data.timestamp) {
+    const curUrl = "https://www.pegelonline.wsv.de/webservices/rest-api/v2/stations/KAUB/W/currentmeasurement.json";
+    const histUrl = "https://www.pegelonline.wsv.de/webservices/rest-api/v2/stations/KAUB/W/measurements.json?start=P3D";
+    const [cur, hist] = await Promise.all([fetchJsonSafe(curUrl, fetchImpl), fetchJsonSafe(histUrl, fetchImpl)]);
+    if (cur && cur.value !== undefined && cur.timestamp) {
+      let trendNote = `trend=${cur.trend ?? "n/a"}, state=${cur.stateMnwMhw ?? "n/a"}`;
+      if (Array.isArray(hist) && hist.length >= 2) {
+        const vals = hist.map((x) => Number(x.value)).filter(Number.isFinite);
+        const first = hist[0];
+        const dtHrs = Math.max(1, (Date.parse(cur.timestamp) - Date.parse(first.timestamp)) / 3_600_000);
+        const delta = Number(cur.value) - Number(first.value);
+        const perDay = ((delta / dtHrs) * 24).toFixed(1);
+        trendNote += `; 72h range ${Math.min(...vals)}-${Math.max(...vals)} cm, delta=${delta >= 0 ? "+" : ""}${delta} cm (${perDay} cm/day)`;
+      }
       out.push({
-        url,
-        title: "WSV Pegelonline KAUB Current Water Level",
-        publishedAt: String(data.timestamp).slice(0, 10),
-        excerpt: `KAUB station measurement at ${data.timestamp}: water level ${data.value} cm (trend=${data.trend ?? "n/a"}, state=${data.stateMnwMhw ?? "n/a"}).`,
+        url: curUrl,
+        title: "WSV Pegelonline KAUB Water Level & 72h Trend",
+        publishedAt: String(cur.timestamp).slice(0, 10),
+        excerpt: `KAUB station at ${cur.timestamp}: ${cur.value} cm (${trendNote}).`.slice(0, 2400),
         isPrimaryDataSource: true,
       });
     }
   }
 
-  // NOAA NWPS River Gauge CIRI2 (Ohio River at Cairo, IL)
+  // NOAA NWPS River Gauge CIRI2: latest obs + full forecast range & Dec 8 reading
   if (joined.includes("water.noaa.gov/gauges/ciri2") || joined.includes("ciri2")) {
     const url = "https://api.water.noaa.gov/nwps/v1/gauges/CIRI2/stageflow";
     const data = await fetchJsonSafe(url, fetchImpl);
-    const obs = data?.observed?.data?.slice(-2) || [];
-    const fcst = data?.forecast?.data?.slice(0, 4) || [];
+    const obs = data?.observed?.data?.slice(-3) || [];
+    const fcst = data?.forecast?.data || [];
     if (obs.length || fcst.length) {
-      const obsTxt = obs.map((p) => `obs ${p.validTime}: ${p.primary} ft`).join("; ");
-      const fcstTxt = fcst.map((p) => `fcst ${p.validTime}: ${p.primary} ft`).join("; ");
+      const obsTxt = obs.map((p) => `${p.validTime}=${p.primary}ft`).join(", ");
+      const fcstVals = fcst.map((p) => Number(p.primary)).filter(Number.isFinite);
+      const dec8 = fcst.find((p) => String(p.validTime || "").startsWith("2026-12-08T12")) || fcst.at(-1);
+      const fcstSummary = fcstVals.length
+        ? `forecast range ${Math.min(...fcstVals)}-${Math.max(...fcstVals)}ft across ${fcst.length} pts` +
+          (dec8 ? `; nearest Dec 8=${dec8.validTime} (${dec8.primary}ft)` : "")
+        : "";
       out.push({
         url,
-        title: "NOAA NWPS CIRI2 Observed & Forecast Stage",
+        title: "NOAA NWPS CIRI2 Observed & Forecast Trajectory",
         publishedAt: String((obs.at(-1) || fcst[0])?.validTime || new Date().toISOString()).slice(0, 10),
-        excerpt: `CIRI2 river stage: ${[obsTxt, fcstTxt].filter(Boolean).join(" | ")}`.slice(0, 2400),
+        excerpt: `CIRI2 obs=[${obsTxt}] | ${fcstSummary}`.slice(0, 2400),
         isPrimaryDataSource: true,
       });
     }
   }
 
-  // NOAA SWPC Planetary K-index Forecast
+  // Warsaw Chopin (EPWA) Aviation METAR + TAF temperature & forecast
+  if (joined.includes("aviationweather.gov") || joined.includes("epwa") || joined.includes("warsaw")) {
+    const metarUrl = "https://aviationweather.gov/api/data/metar?ids=EPWA&format=json";
+    const tafUrl = "https://aviationweather.gov/api/data/taf?ids=EPWA&format=json";
+    const [metarArr, tafArr] = await Promise.all([fetchJsonSafe(metarUrl, fetchImpl), fetchJsonSafe(tafUrl, fetchImpl)]);
+    const m = Array.isArray(metarArr) ? metarArr[0] : null;
+    const t = Array.isArray(tafArr) ? tafArr[0] : null;
+    if (m) {
+      out.push({
+        url: metarUrl,
+        title: "AviationWeather METAR EPWA (Warsaw Chopin)",
+        publishedAt: String(m.reportTime || new Date().toISOString()).slice(0, 10),
+        excerpt: `EPWA METAR ${m.reportTime}: temp=${m.temp}C, dewp=${m.dewp}C, wspd=${m.wspd}kt, raw=${m.rawOb || ""}`.slice(0, 2400),
+        isPrimaryDataSource: true,
+      });
+    }
+    if (t?.rawTAF) {
+      out.push({
+        url: tafUrl,
+        title: "AviationWeather TAF EPWA Forecast",
+        publishedAt: String(t.issueTime || new Date().toISOString()).slice(0, 10),
+        excerpt: `EPWA TAF issued ${t.issueTime}: ${t.rawTAF}`.slice(0, 2400),
+        isPrimaryDataSource: true,
+      });
+    }
+  }
+
+  // Go stable releases JSON
+  if (joined.includes("go.dev/doc/devel/release") || /\bgo\s+1\.\d+/i.test(joined)) {
+    const url = "https://go.dev/dl/?mode=json";
+    const data = await fetchJsonSafe(url, fetchImpl);
+    if (Array.isArray(data) && data.length) {
+      const top = data.slice(0, 6).map((g) => `${g.version} (stable=${Boolean(g.stable)})`).join(", ");
+      out.push({
+        url,
+        title: "Go Official Downloads JSON Feed",
+        publishedAt: new Date().toISOString().slice(0, 10),
+        excerpt: `Latest Go releases on go.dev: ${top}`.slice(0, 2400),
+        isPrimaryDataSource: true,
+      });
+    }
+  }
+
+  // Node.js dist/index.json release cadence
+  if (joined.includes("nodejs.org/dist/index.json")) {
+    const url = "https://nodejs.org/dist/index.json";
+    const data = await fetchJsonSafe(url, fetchImpl);
+    if (Array.isArray(data) && data.length) {
+      const v26 = data.filter((r) => String(r.version || "").startsWith("v26.")).slice(0, 8);
+      const list = (v26.length ? v26 : data.slice(0, 6)).map((r) => `${r.version} (${r.date})`).join(", ");
+      const cadence = avgCadenceDays((v26.length >= 2 ? v26 : data.slice(0, 6)).map((r) => r.date));
+      out.push({
+        url,
+        title: "Node.js Official Dist Releases & Cadence",
+        publishedAt: String((v26[0] || data[0])?.date || new Date().toISOString()).slice(0, 10),
+        excerpt: `Node.js releases: ${list}${cadence ? ` | avg cadence=${cadence} days` : ""}`.slice(0, 2400),
+        isPrimaryDataSource: true,
+      });
+    }
+  }
+
+  // USGS Kilauea monitored volcano alert status
+  if (joined.includes("kilauea") || joined.includes("kīlauea") || joined.includes("volcanoes.usgs.gov")) {
+    const url = "https://volcanoes.usgs.gov/hans-public/api/volcano/getMonitoredVolcanoes";
+    const data = await fetchJsonSafe(url, fetchImpl);
+    if (Array.isArray(data)) {
+      const k = data.find((v) => v.vnum === "332010" || /kilauea/i.test(String(v.volcano_name || "")));
+      if (k) {
+        out.push({
+          url,
+          title: "USGS HANS Monitored Volcanoes API (Kilauea)",
+          publishedAt: String(k.sent_utc || new Date().toISOString()).slice(0, 10),
+          excerpt: `Kilauea (vnum=${k.vnum}): alert_level=${k.alert_level}, color_code=${k.color_code}, sent_utc=${k.sent_utc}, notice=${k.notice_url || ""}`.slice(0, 2400),
+          isPrimaryDataSource: true,
+        });
+      }
+    }
+  }
+
+  // NOAA SWPC Planetary K-index Forecast + peak Kp
   if (joined.includes("swpc.noaa.gov") || joined.includes("planetary k-index") || joined.includes("k-index")) {
     const url = "https://services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json";
     const data = await fetchJsonSafe(url, fetchImpl);
     if (Array.isArray(data) && data.length > 1) {
-      const recent = data.slice(-8).map((row) => Array.isArray(row) ? `${row[0]}: Kp=${row[1]} (${row[2] || "est"})` : JSON.stringify(row));
+      const rows = data.slice(1).filter((r) => Array.isArray(r) && Number.isFinite(Number(r[1])));
+      let maxRow = rows[0];
+      for (const r of rows) {
+        if (Number(r[1]) > Number(maxRow[1])) maxRow = r;
+      }
+      const recent = rows.slice(-8).map((r) => `${r[0]}: Kp=${r[1]} (${r[2] || "est"})`);
       out.push({
         url,
-        title: "NOAA SWPC Planetary K-index Forecast JSON",
+        title: "NOAA SWPC Planetary K-index Forecast & Peak",
         publishedAt: new Date().toISOString().slice(0, 10),
-        excerpt: `SWPC 3-hour Planetary K-index entries: ${recent.join(" | ")}`.slice(0, 2400),
+        excerpt: `Peak forecast Kp=${maxRow?.[1]} at ${maxRow?.[0]} | recent: ${recent.join(" | ")}`.slice(0, 2400),
         isPrimaryDataSource: true,
       });
     }
   }
 
-  // GitHub Releases API for releases_standards markets
+  // GitHub Releases API + average release cadence
   for (const ds of dsList) {
     const match = /^https?:\/\/github\.com\/([^/]+)\/([^/]+)\/releases/i.exec(String(ds));
     if (!match) continue;
     const apiUrl = `https://api.github.com/repos/${match[1]}/${match[2]}/releases?per_page=5`;
     const releases = await fetchJsonSafe(apiUrl, fetchImpl, "application/vnd.github+json");
     if (Array.isArray(releases) && releases.length) {
+      const cadence = avgCadenceDays(releases.map((r) => r.published_at));
       const summary = releases
         .slice(0, 5)
         .map((r) => `${r.tag_name} (published=${String(r.published_at || "").slice(0, 10)}, prerelease=${Boolean(r.prerelease)})`)
@@ -242,7 +386,7 @@ export async function fetchOfficialApiSources(market, fetchImpl = fetch) {
         url: apiUrl,
         title: `GitHub Releases API (${match[1]}/${match[2]})`,
         publishedAt: String(releases[0]?.published_at || new Date().toISOString()).slice(0, 10),
-        excerpt: `Latest releases for ${match[1]}/${match[2]}: ${summary}`.slice(0, 2400),
+        excerpt: `Latest releases for ${match[1]}/${match[2]}${cadence ? ` (avg cadence=${cadence}d)` : ""}: ${summary}`.slice(0, 2400),
         isPrimaryDataSource: true,
       });
     }
@@ -252,7 +396,7 @@ export async function fetchOfficialApiSources(market, fetchImpl = fetch) {
 }
 
 /**
- * Gather all verified live primary & dated news sources for a market.
+ * Gather all verified live primary, local-language, and fresh English news sources for a market.
  */
 export async function gatherMarketSources(market, fetchImpl = fetch) {
   const tasks = [];
@@ -262,7 +406,11 @@ export async function gatherMarketSources(market, fetchImpl = fetch) {
   tasks.push(fetchNwsIfApplicable(market, fetchImpl));
   tasks.push(fetchOfficialApiSources(market, fetchImpl));
   const query = buildSearchQuery(market.question);
-  tasks.push(fetchNewsRssSources(query, fetchImpl, 4));
+  const locale = detectMarketLocale(market.question);
+  tasks.push(fetchNewsRssSources(query, fetchImpl, locale.hl === "en-US" ? 4 : 3));
+  if (locale.hl !== "en-US") {
+    tasks.push(fetchNewsRssSources(query, fetchImpl, 3, locale));
+  }
 
   const results = await Promise.all(tasks);
   const flat = [];

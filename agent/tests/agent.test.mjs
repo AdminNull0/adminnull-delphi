@@ -3,7 +3,7 @@ import test from "node:test";
 import { EvidenceApiError } from "@gensyn-ai/gensyn-delphi-sdk";
 import { checkNoveltyAndCap, computeClaimHash, computeQualificationProgress } from "../src/dedup.mjs";
 import { DelphiService } from "../src/delphiService.mjs";
-import { fetchNewsRssSources, fetchOfficialApiSources } from "../src/sources.mjs";
+import { detectMarketLocale, fetchNewsRssSources, fetchNwsIfApplicable, fetchOfficialApiSources } from "../src/sources.mjs";
 import { buildJudgeStats, buildLessons, scoreMarket, winRate } from "../src/learning.mjs";
 import { synthesizeEvidencePacket } from "../src/verifier.mjs";
 
@@ -298,4 +298,125 @@ test("verifier cascades past 429/402 providers cleanly to SambaNova gemma-4-31B-
   assert.equal(out.provider, "sambanova");
   assert.equal(out.model, "gemma-4-31B-it");
   assert.match(out.note, /112 cm/);
+});
+
+test("sources v2: isolates NYC NWS from aviationweather, maps locales, and parses EPWA + Go JSON", async () => {
+  const nwsOnEpwa = await fetchNwsIfApplicable(
+    { question: "Warsaw Chopin EPWA temperature", dataSources: ["https://aviationweather.gov/metar/data"] },
+    async () => new Response("unexpected", { status: 500 })
+  );
+  assert.equal(nwsOnEpwa, null);
+
+  assert.equal(detectMarketLocale("Will INEGI report Mexico annual CPI inflation?").gl, "MX");
+  assert.equal(detectMarketLocale("Will Bundestag pass opt-out bill?").hl, "de");
+
+  const mockFetch = async (url) => {
+    const s = String(url);
+    if (s.includes("metar")) {
+      return new Response(JSON.stringify([{ icaoId: "EPWA", reportTime: "2026-12-03T02:30:00Z", temp: 2, dewp: -1, wspd: 6, rawOb: "EPWA 030230Z" }]), { status: 200 });
+    }
+    if (s.includes("taf")) {
+      return new Response(JSON.stringify([{ icaoId: "EPWA", issueTime: "2026-12-03T02:00:00Z", rawTAF: "TAF EPWA 030200Z 0303/0403 18008KT CAVOK" }]), { status: 200 });
+    }
+    if (s.includes("go.dev/dl/?mode=json")) {
+      return new Response(JSON.stringify([{ version: "go1.27.4", stable: true }]), { status: 200 });
+    }
+    return new Response("not found", { status: 404 });
+  };
+
+  const out = await fetchOfficialApiSources(
+    {
+      question: "Will 12:00 UTC METAR EPWA Warsaw show above 0C and Go 1.27.5 release?",
+      dataSources: ["https://aviationweather.gov/metar/data", "https://go.dev/doc/devel/release"],
+    },
+    mockFetch
+  );
+  assert.equal(out.length, 3);
+  assert.match(out[0].excerpt, /temp=2C/);
+  assert.match(out[2].excerpt, /go1\.27\.4/);
+});
+
+test("verifier v2: runs Stage-1 screen -> frontier synthesis with multi-URL & enforces LOW_PROBABILITY_IMPACT", async () => {
+  const sources = [
+    { url: "https://aviationweather.gov/api/data/metar?ids=EPWA&format=json", title: "METAR", publishedAt: "2026-12-03", isPrimaryDataSource: true, excerpt: "EPWA temp=2C" },
+    { url: "https://aviationweather.gov/api/data/taf?ids=EPWA&format=json", title: "TAF", publishedAt: "2026-12-03", isPrimaryDataSource: true, excerpt: "EPWA TAF steady southerly warm advection" },
+  ];
+  const modelsSeen = [];
+  const twoStageFetch = async (_url, opts) => {
+    const body = JSON.parse(opts.body);
+    modelsSeen.push(body.model);
+    if (body.model === "nvidia/nemotron-3.5-bolt-e4b") {
+      return new Response(JSON.stringify({ model: body.model, choices: [{ message: { content: JSON.stringify({ pass: true, reason: "Fresh METAR+TAF signal" }) } }] }), { status: 200 });
+    }
+    return new Response(
+      JSON.stringify({
+        model: "mistralai/mistral-large-4-1t-a52b",
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                shouldSubmit: true,
+                date: "2026-12-03",
+                fact: "EPWA METAR is currently +2.0C with southerly TAF advection keeping temps above 0C ahead of cutoff.",
+                sourceUrls: [sources[0].url, sources[1].url],
+                directionalImpact: "YES",
+                expectedOddsShiftPct: 12,
+                noveltyScore: 0.9,
+                rationale: "Two primary weather feeds",
+              }),
+            },
+          },
+        ],
+      }),
+      { status: 200 }
+    );
+  };
+
+  const res = await synthesizeEvidencePacket({
+    market: { question: "EPWA > 0C?", odds: { yes: 0.5 }, evidenceCutoffAt: "2026-12-08T12:00:00Z" },
+    fetchedSources: sources,
+    nvidiaNimApiKey: "nim-test",
+    fetchImpl: twoStageFetch,
+  });
+  assert.equal(res.ok, true);
+  assert.deepEqual(modelsSeen, ["nvidia/nemotron-3.5-bolt-e4b", "mistralai/mistral-large-4-1t-a52b"]);
+  assert.equal(res.links.length, 2);
+
+  const lowImpactFetch = async (_u, opts) => {
+    const body = JSON.parse(opts.body);
+    if (body.model === "nvidia/nemotron-3.5-bolt-e4b") {
+      return new Response(JSON.stringify({ model: body.model, choices: [{ message: { content: JSON.stringify({ pass: true, reason: "ok" }) } }] }), { status: 200 });
+    }
+    return new Response(
+      JSON.stringify({
+        model: body.model,
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                shouldSubmit: true,
+                date: "2026-12-03",
+                fact: "EPWA remains at 2C confirming consensus forecast cleanly.",
+                sourceUrls: [sources[0].url],
+                directionalImpact: "NEUTRAL",
+                expectedOddsShiftPct: 1,
+                noveltyScore: 0.85,
+                rationale: "Minor confirmation",
+              }),
+            },
+          },
+        ],
+      }),
+      { status: 200 }
+    );
+  };
+
+  const blocked = await synthesizeEvidencePacket({
+    market: { question: "EPWA > 0C?", odds: { yes: 0.5 }, evidenceCutoffAt: "2026-12-08T12:00:00Z" },
+    fetchedSources: sources,
+    nvidiaNimApiKey: "nim-test",
+    fetchImpl: lowImpactFetch,
+  });
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.reason, /^LOW_PROBABILITY_IMPACT/);
 });
